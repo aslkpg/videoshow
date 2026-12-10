@@ -57,6 +57,23 @@ function logout(exp) { LS.del('tok'); LS.del('adm'); S.adm = null; location.hash
 // ===== Landing publik =====
 const cid = () => S.cur || (S.vids[0] || {}).id;
 const thumb = (v, lock) => `<div class="tw"><span class="tt">${esc(v.judul)}</span>${v.thumb ? `<img src="${esc(v.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}${lock ? `<span class="lk">${ic('lock')}</span>` : ''}</div>`;
+const MEDIA_RE = /\.(mp4|webm|ogg|ogv|mov|m4v)(\?|#|$)/i;
+function capFrame(src) { // ambil 1 frame dari file video langsung (hanya berhasil jika situs memberi izin CORS)
+  return new Promise(res => {
+    const v = document.createElement('video'); v.crossOrigin = 'anonymous'; v.muted = true; v.playsInline = true; v.preload = 'auto';
+    let t; const done = d => { clearTimeout(t); v.onerror = v.onseeked = v.onloadedmetadata = null; v.removeAttribute('src'); v.load(); res(d); };
+    t = setTimeout(() => done(''), 15000); v.onerror = () => done('');
+    v.onloadedmetadata = () => { v.currentTime = Math.min(1.5, (v.duration || 3) * 0.1); };
+    v.onseeked = () => {
+      try {
+        const w = 480, h = Math.max(1, Math.round(w * (v.videoHeight || 9) / (v.videoWidth || 16))), c = document.createElement('canvas'); c.width = w; c.height = h;
+        c.getContext('2d').drawImage(v, 0, 0, w, h); let d = c.toDataURL('image/jpeg', .7); if (d.length > 44000) d = c.toDataURL('image/jpeg', .45);
+        done(d.length <= 45000 ? d : '');
+      } catch (e) { done(''); }
+    };
+    v.src = src;
+  });
+}
 const TRUST = /^https:\/\/(www\.youtube\.com|drive\.google\.com|www\.facebook\.com|player\.vimeo\.com|www\.tiktok\.com)\//;
 const frame = (src, id) => `<iframe${id ? ` id="${id}"` : ''} src="${esc(src)}" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"${TRUST.test(src) ? '' : ' sandbox="allow-scripts allow-same-origin allow-presentation"'}></iframe>`;
 function landing() {
@@ -162,7 +179,7 @@ function tambah() { S.view = 'add'; drawAdd(); if (!S.adm) loadAdm(); }
 function drawAdd() {
   const a = S.add;
   shell('v', 'Tambah Video', `<p class="cap" style="margin-bottom:14px"><a href="#/admin/video">← Kembali</a> &nbsp;/&nbsp; Kelola Video &gt; Tambah Video</p><div class="card" style="margin-bottom:16px"><h3>Tautan Video</h3><label>Tempel tautan video (satu per baris)<textarea id="au" rows="4" placeholder="https://situs-anda.com/embed/abc123">${esc(a.urls)}</textarea></label><p class="cap" style="margin:-6px 0 12px">Mendukung YouTube, Google Drive, Facebook, serta tautan embed (iframe) atau file video (MP4/WebM) dari situs mana pun yang diawali https://</p><button class="btn" id="bc" data-act="cek">${ic('link', 16)} Periksa Tautan</button></div>
-${a.items.length ? `<div class="card" style="margin-bottom:16px"><h3>Pratinjau <span class="pill">${a.items.length} Tautan Terdeteksi</span></h3><div class="pl">${a.items.map((i, n) => `<div class="pc${i.ok ? '' : i.soft ? ' soft' : ' bad'}"><div class="ph"><span class="pill">${esc(i.platform || '?')}</span><span class="st ${i.ok ? 'ok' : i.soft ? 'wa' : 'no'}">${ic(i.ok ? 'check' : i.soft ? 'alert' : 'x', 14)} ${i.ok ? 'Dapat diputar' : i.soft ? 'Belum terverifikasi' : 'Gagal diputar'}</span></div>${i.ok || i.soft ? `${i.soft ? `<div class="cap" style="color:var(--wa);margin-bottom:8px">${esc(i.msg)}</div>` : ''}<div class="pv" data-act="prev" data-id="${n}">${thumb({ judul: i.judul || 'Pratinjau', thumb: i.thumb })}<span class="pb">${ic('play', 24)}</span></div><label style="margin:0">Judul <span class="pill ac">Otomatis</span><input data-j="${n}" value="${esc(i.judul)}" maxlength="120"></label>` : `<div class="pv err">${ic('alert', 24)}<p class="err">${esc(i.msg)}</p></div>`}<div class="cap u" style="margin-top:8px">${esc(i.url)}</div></div>`).join('')}</div></div>
+${a.items.length ? `<div class="card" style="margin-bottom:16px"><h3>Pratinjau <span class="pill">${a.items.length} Tautan Terdeteksi</span></h3><div class="pl">${a.items.map((i, n) => `<div class="pc${i.ok ? '' : i.soft ? ' soft' : ' bad'}"><div class="ph"><span class="pill">${esc(i.platform || '?')}</span><span class="st ${i.ok ? 'ok' : i.soft ? 'wa' : 'no'}">${ic(i.ok ? 'check' : i.soft ? 'alert' : 'x', 14)} ${i.ok ? 'Dapat diputar' : i.soft ? 'Belum terverifikasi' : 'Gagal diputar'}</span></div>${i.ok || i.soft ? `${i.soft ? `<div class="cap" style="color:var(--wa);margin-bottom:8px">${esc(i.msg)}</div>` : ''}<div class="pv" data-act="prev" data-id="${n}">${thumb({ judul: i.judul || 'Pratinjau', thumb: i.thumb })}<span class="pb">${ic('play', 24)}</span></div><label style="margin:0">Judul <span class="pill ac">Otomatis</span><input data-j="${n}" value="${esc(i.judul)}" maxlength="120"></label><label style="margin:10px 0 0">URL gambar thumbnail <span class="pill ${i.thumb ? 'ac' : ''}">${i.thumb ? 'Otomatis' : 'Opsional'}</span><input data-th="${n}" placeholder="https://.../gambar.jpg" value="${esc(/^https:/.test(i.thumb || '') ? i.thumb : '')}"></label>${i.media && !i.thumb ? '<div class="cap" style="margin-top:6px">Mengambil frame dari video…</div>' : ''}` : `<div class="pv err">${ic('alert', 24)}<p class="err">${esc(i.msg)}</p></div>`}<div class="cap u" style="margin-top:8px">${esc(i.url)}</div></div>`).join('')}</div></div>
 <div class="card"><h3>Detail Video</h3><label>Deskripsi (berlaku untuk semua tautan)<textarea id="ad" rows="3" maxlength="500" placeholder="Tambahkan deskripsi singkat mengenai video ini...">${esc(a.desk)}</textarea></label><div class="tgl"><div><b>Tampilkan di Landing Page</b><div class="cap">Video akan langsung terlihat oleh pengunjung publik.</div></div><button class="sw${a.on ? ' on' : ''}" data-act="sw" aria-label="Tampilkan di landing page"></button></div></div><div class="sa"><a class="btn" href="#/admin/video">Batal</a><button class="btn p" id="bs" data-act="save">Simpan</button></div>` : ''}`);
 }
 
@@ -171,6 +188,16 @@ function modal(h, w = 480) { closeM(); const o = document.createElement('div'); 
 const closeM = () => { const o = $('#ov'); if (o) o.remove(); };
 addEventListener('keydown', e => { if (e.key === 'Escape') closeM(); });
 const vById = id => ((S.adm || {}).videos || []).find(v => v.id === id);
+async function autoThumbs() { // file video langsung tanpa gambar sampul: ambil frame di browser admin
+  const items = S.add.items;
+  for (let n = 0; n < items.length; n++) {
+    const i = items[n]; if (!(i.media && !i.thumb && (i.ok || i.soft))) continue;
+    const d = await capFrame(i.src); if (d) i.thumb = d;
+    if (S.view !== 'add' || S.add.items !== items) return;
+    const pv = $(`.pv[data-id="${n}"]`); if (pv && d) { const w = pv.querySelector('.tw'); if (w) w.outerHTML = thumb({ judul: i.judul || 'Pratinjau', thumb: d }); }
+    const inp = $(`[data-th="${n}"]`); if (inp) { const c = inp.closest('label').nextElementSibling; if (c && c.classList.contains('cap')) c.textContent = d ? 'Thumbnail diambil dari frame video.' : 'Frame video tidak dapat diambil (situs tidak mengizinkan). Isi URL gambar thumbnail jika ada.'; }
+  }
+}
 const ACT = {
   pw() {
     const f = (n, l, ac) => `<label>${l}<span class="pw"><input name="${n}" type="password" autocomplete="${ac}" required maxlength="100"><button type="button" class="ib" data-act="eye" aria-label="Tampilkan sandi">${ic('eye')}</button></span></label>`;
@@ -206,19 +233,26 @@ const ACT = {
   },
   edit(t, id) {
     const v = vById(id);
-    modal(`<div class="mh"><h3>Ubah Video</h3><button class="ib" data-act="close" aria-label="Tutup">${ic('x')}</button></div><div class="mb2"><div class="player sm">${frame(v.embed)}</div><label>Judul<input id="ej" value="${esc(v.judul)}" maxlength="120"></label><label>Deskripsi<textarea id="ed" rows="3" maxlength="500">${esc(v.deskripsi)}</textarea></label><label>Tautan Asli<span class="pw"><input readonly value="${esc(v.link)}"><button type="button" class="ib" data-act="copy" data-id="${esc(v.link)}" aria-label="Salin">${ic('copy')}</button></span></label><div class="tr2"><div id="et">${thumb(v)}</div><div style="flex:1"><b>Thumbnail</b><div class="cap">Diambil otomatis dari tautan</div></div><button class="btn" data-act="regen" data-id="${esc(id)}">${ic('refresh', 16)} Ganti Thumbnail Otomatis</button></div></div><div class="mf"><button class="btn" data-act="close">Batal</button><button class="btn p" data-act="saveEdit" data-id="${esc(id)}">Simpan Perubahan</button></div>`, 720);
+    modal(`<div class="mh"><h3>Ubah Video</h3><button class="ib" data-act="close" aria-label="Tutup">${ic('x')}</button></div><div class="mb2"><div class="player sm">${frame(v.embed)}</div><label>Judul<input id="ej" value="${esc(v.judul)}" maxlength="120"></label><label>Deskripsi<textarea id="ed" rows="3" maxlength="500">${esc(v.deskripsi)}</textarea></label><label>Tautan Asli<span class="pw"><input readonly value="${esc(v.link)}"><button type="button" class="ib" data-act="copy" data-id="${esc(v.link)}" aria-label="Salin">${ic('copy')}</button></span></label><div class="tr2"><div id="et">${thumb(v)}</div><div style="flex:1"><b>Thumbnail</b><div class="cap">Diambil otomatis dari tautan</div></div><button class="btn" data-act="regen" data-id="${esc(id)}">${ic('refresh', 16)} Ganti Thumbnail Otomatis</button></div><label style="margin-top:12px">URL gambar thumbnail (opsional)<input id="eth" placeholder="https://.../gambar.jpg" value="${esc(/^https:/.test(v.thumb || '') ? v.thumb : '')}"></label></div><div class="mf"><button class="btn" data-act="close">Batal</button><button class="btn p" data-act="saveEdit" data-id="${esc(id)}">Simpan Perubahan</button></div>`, 720);
   },
   copy(t, v) { navigator.clipboard.writeText(v).then(() => toast('Tautan disalin', 'ok'), () => toast('Gagal menyalin', 'err')); },
-  async regen(t, id) { t.disabled = true; const r = await api('updateVideo', { id, regen: true }); t.disabled = false; if (r.success) { setVids(r); $('#et').innerHTML = thumb(vById(id)); drawRows(); toast('Thumbnail diperbarui', 'ok'); } else toast(r.message, 'err'); },
+  async regen(t, id) {
+    t.disabled = true; const v = vById(id); let r;
+    if (MEDIA_RE.test(v.embed)) { const d = await capFrame(v.embed); r = d ? await api('updateVideo', { id, thumb: d }) : { success: false, message: 'Frame video tidak dapat diambil (situs tidak mengizinkan). Isi URL gambar thumbnail secara manual.' }; }
+    else r = await api('updateVideo', { id, regen: true });
+    t.disabled = false;
+    if (r.success) { setVids(r); $('#et').innerHTML = thumb(vById(id)); drawRows(); toast('Thumbnail diperbarui', 'ok'); } else toast(r.message, 'err');
+  },
   async saveEdit(t, id) {
     const v = vById(id), j = $('#ej').value.trim(), d = $('#ed').value.trim(); if (!j) return toast('Judul wajib diisi', 'warn');
-    const old = { j: v.judul, d: v.deskripsi }; v.judul = j; v.deskripsi = d; closeM(); drawRows();
-    const r = await api('updateVideo', { id, judul: j, deskripsi: d }); if (r.success) { setVids(r); toast('Perubahan disimpan', 'ok'); } else { v.judul = old.j; v.deskripsi = old.d; drawRows(); toast(r.message, 'err'); }
+    const th = ($('#eth') || {}).value ? $('#eth').value.trim() : '', nt = /^https:\/\//.test(th) && th !== v.thumb ? th : undefined;
+    const old = { j: v.judul, d: v.deskripsi, t: v.thumb }; v.judul = j; v.deskripsi = d; if (nt) v.thumb = nt; closeM(); drawRows();
+    const r = await api('updateVideo', { id, judul: j, deskripsi: d, thumb: nt }); if (r.success) { setVids(r); toast('Perubahan disimpan', 'ok'); } else { v.judul = old.j; v.deskripsi = old.d; v.thumb = old.t; drawRows(); toast(r.message, 'err'); }
   },
   async cek(t) {
     const urls = S.add.urls.split('\n').map(x => x.trim()).filter(Boolean); if (!urls.length) return toast('Tempel minimal satu tautan', 'warn');
     t.disabled = true; t.textContent = 'Memeriksa…'; const r = await api('cek', { urls, origin: location.origin });
-    if (r.success) { S.add.items = r.items.map(i => Object.assign(i, { judul: i.judul || (i.platform ? 'Video ' + i.platform : '') })); drawAdd(); } else { toast(r.message, 'err'); t.disabled = false; t.textContent = 'Periksa Tautan'; }
+    if (r.success) { S.add.items = r.items.map(i => Object.assign(i, { judul: i.judul || (i.platform ? 'Video ' + i.platform : '') })); drawAdd(); autoThumbs(); } else { toast(r.message, 'err'); t.disabled = false; t.textContent = 'Periksa Tautan'; }
   },
   prev(t, n) { const i = S.add.items[n]; t.className = 'pv'; t.removeAttribute('data-act'); t.innerHTML = frame(i.embed); },
   sw(t) { S.add.on = !S.add.on; t.classList.toggle('on', S.add.on); },
@@ -233,6 +267,7 @@ document.addEventListener('click', e => { const t = e.target.closest('[data-act]
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.id === 'au') S.add.urls = t.value; else if (t.id === 'ad') S.add.desk = t.value; else if (t.dataset.j !== undefined) S.add.items[t.dataset.j].judul = t.value;
+  else if (t.dataset.th !== undefined) S.add.items[t.dataset.th].thumb = t.value.trim();
   else if (t.id === 'vq') { S.q.q = t.value; S.q.pg = 1; drawRows(); }
 });
 document.addEventListener('change', e => { if (e.target.id === 'vp') { S.q.p = e.target.value; S.q.pg = 1; drawRows(); } else if (e.target.id === 'vs') { S.q.s = e.target.value; S.q.pg = 1; drawRows(); } });
