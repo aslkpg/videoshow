@@ -86,17 +86,17 @@ function askLoc() {
   S.perm = 'ask'; S.err = '';
   if (!navigator.geolocation) { S.perm = 'denied'; S.err = 'Browser Anda tidak mendukung lokasi.'; return drawLand(); }
   drawLand();
-  navigator.geolocation.getCurrentPosition(async p => { S.pos = { lat: p.coords.latitude, lng: p.coords.longitude }; S.perm = 'verif'; drawLand(); await visit(); },
+  navigator.geolocation.getCurrentPosition(async p => { S.pos = { lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) }; S.perm = 'verif'; drawLand(); await visit(); },
     e => { S.perm = 'denied'; S.err = e.code === 1 ? 'Izin lokasi ditolak. Aktifkan lewat pengaturan browser, lalu coba lagi.' : 'Lokasi tidak dapat dibaca. Pastikan lokasi perangkat aktif, lalu coba lagi.'; drawLand(); },
-    { enableHighAccuracy: false, timeout: 20000, maximumAge: 600000 });
+    { enableHighAccuracy: true, timeout: 25000, maximumAge: 300000 });
 }
 async function visit(id) {
   await S.pub; id = id || cid() || ''; const d = det();
-  const r = await api('logVisit', { lat: S.pos.lat, lng: S.pos.lng, dev: d.dev, os: d.os, br: d.br, vid: id });
+  const r = await api('logVisit', { lat: S.pos.lat, lng: S.pos.lng, acc: S.pos.acc, dev: d.dev, os: d.os, br: d.br, vid: id });
   if (r.success) { S.players = r.players || {}; S.perm = 'ok'; S.err = ''; } else { S.perm = 'denied'; S.err = r.message || 'Gagal memverifikasi lokasi'; }
   drawLand();
 }
-function privInfo() { modal(`<div class="mh"><h3>Data yang kami catat</h3><button class="ib" data-act="close">${ic('x')}</button></div><div class="mb2"><p>Saat Anda menonton video, kami mencatat: <b>koordinat lokasi</b> (dikonversi menjadi kota dan negara), <b>jenis perangkat</b>, <b>sistem operasi</b>, <b>browser</b>, waktu, dan <b>video yang diputar</b>.</p><p style="margin-top:10px;color:var(--t2)">Data hanya dilihat oleh admin untuk statistik kunjungan. Anda dapat menolak izin lokasi, tetapi video tidak dapat diputar tanpa izin tersebut.</p></div><div class="mf"><button class="btn p" data-act="close">Mengerti</button></div>`, 480); }
+function privInfo() { modal(`<div class="mh"><h3>Data yang kami catat</h3><button class="ib" data-act="close">${ic('x')}</button></div><div class="mb2"><p>Saat Anda menonton video, kami mencatat: <b>koordinat lokasi beserta perkiraan alamatnya</b> (negara, provinsi, kota, kecamatan, kelurahan, dan jalan), <b>jenis perangkat</b>, <b>sistem operasi</b>, <b>browser</b>, waktu, dan <b>video yang diputar</b>.</p><p style="margin-top:10px;color:var(--t2)">Data hanya dilihat oleh admin untuk statistik kunjungan. Anda dapat menolak izin lokasi, tetapi video tidak dapat diputar tanpa izin tersebut.</p></div><div class="mf"><button class="btn p" data-act="close">Mengerti</button></div>`, 480); }
 
 // ===== Login =====
 function login() {
@@ -131,32 +131,9 @@ function drawDash() {
   const card = (l, n, p) => `<div class="card stc"><span class="cap">${l}</span><b>${num(n)}</b>${p ? `<span class="pill">${p}</span>` : ''}</div>`;
   shell('d', 'Dashboard Kunjungan', `<div class="sg">${card('Total Kunjungan', st.total)}${card('Kunjungan Hari Ini', st.hari)}${card('Perangkat Mobile', mob, pc(mob))}${card('Perangkat Desktop', dsk, pc(dsk))}</div>
 <div class="card fb"><label>Dari tanggal<input type="date" id="ff" value="${esc(f.from || '')}"></label><label>Sampai tanggal<input type="date" id="ft" value="${esc(f.to || '')}"></label><label>Video<select id="fv"><option value="">Semua Video</option>${A.videos.map(x => `<option value="${esc(x.id)}"${f.vid === x.id ? ' selected' : ''}>${esc(x.judul)}</option>`).join('')}</select></label><label>Perangkat<select id="fd"><option value="">Semua Perangkat</option>${['HP', 'Laptop', 'PC', 'Tablet'].map(x => `<option${f.dev === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label><button class="btn p" data-act="apply">Terapkan</button></div>
-<div class="two"><div class="card"><h3>Peta Satelit — Sebaran Pengunjung</h3><div id="map"></div></div><div class="card"><h3>Kunjungan per Perangkat <span class="cap">Total: ${num(st.total)}</span></h3><div class="bars">${Object.keys(st.dev).map(k => `<div class="bc"><span class="cap">${num(st.dev[k])}</span><div class="bar" style="height:${Math.round(st.dev[k] / mx * 85)}%"></div></div>`).join('')}</div><div class="bl">${Object.keys(st.dev).map(k => `<span>${k}</span>`).join('')}</div></div></div>
-<div class="card"><h3>Riwayat Kunjungan Terbaru <span class="cap">${num(v.total)} data</span></h3><div class="tbw"><table><thead><tr><th>Waktu</th><th>Kota</th><th>Negara</th><th>Perangkat</th><th>Sistem Operasi</th><th>Browser</th><th>Video yang Diputar</th></tr></thead><tbody>${v.rows.length ? v.rows.map(r => `<tr><td>${fmt(r.w, 1)}</td><td>${esc(r.kota || '-')}</td><td>${esc(r.negara || '-')}</td><td>${esc(r.dev)}</td><td>${esc(r.os)}</td><td>${esc(r.br)}</td><td>${esc(r.video)}</td></tr>`).join('') : '<tr><td colspan="7" class="empty">Belum ada data kunjungan pada rentang ini</td></tr>'}</tbody></table></div><div class="pg"><span class="cap">Halaman ${v.page} dari ${pages}</span><div><button class="btn" data-act="vpg" data-id="${v.page - 1}"${v.page <= 1 ? ' disabled' : ''}>‹</button><button class="btn" data-act="vpg" data-id="${v.page + 1}"${v.page >= pages ? ' disabled' : ''}>›</button></div></div></div>`, refreshBtn);
-  drawMap(st.pts);
-}
-let lfP;
-function loadLeaflet() { // dimuat hanya saat dashboard dibuka (landing tetap ringan)
-  if (window.L) return Promise.resolve();
-  return lfP || (lfP = new Promise((ok, no) => {
-    const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; c.integrity = 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='; c.crossOrigin = ''; document.head.appendChild(c);
-    const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.integrity = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='; s.crossOrigin = ''; s.onload = ok; s.onerror = () => { lfP = null; no(); }; document.head.appendChild(s);
-  }));
-}
-function drawMap(pts) {
-  const el = $('#map'); if (!el) return; const C = window.APP_CONFIG || {};
-  loadLeaflet().then(() => {
-    if (!$('#map')) return;
-    try { if (S.map) S.map.remove(); } catch (e) {}
-    const m = S.map = L.map(el, { worldCopyJump: true }).setView([-2.5, 118], 4);
-    L.tileLayer(C.MAP_TILES || 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: C.MAP_ATTR || 'Tiles © Esri' }).addTo(m);
-    if (C.MAP_LABELS) L.tileLayer(C.MAP_LABELS, { maxZoom: 18 }).addTo(m);
-    const b = [];
-    pts.forEach(p => { b.push([p.lat, p.lng]); L.circleMarker([p.lat, p.lng], { radius: p.n > 100 ? 12 : 8, color: '#fff', weight: 2, fillColor: p.n > 100 ? '#7C5CFF' : '#A78BFA', fillOpacity: .95 }).addTo(m).bindTooltip((p.kota || 'Lokasi') + ': ' + p.n); });
-    if (b.length > 1) m.fitBounds(b, { padding: [40, 40], maxZoom: 12 }); else if (b.length) m.setView(b[0], 10);
-    setTimeout(() => m.invalidateSize(), 50);
-  }).catch(() => { el.innerHTML = '<div class="empty">Peta tidak dapat dimuat. Periksa koneksi internet Anda.</div>'; });
-}
+<div class="card" style="margin-bottom:16px"><h3>Kunjungan per Perangkat <span class="cap">Total: ${num(st.total)}</span></h3><div class="bars">${Object.keys(st.dev).map(k => `<div class="bc"><span class="cap">${num(st.dev[k])}</span><div class="bar" style="height:${Math.round(st.dev[k] / mx * 85)}%"></div></div>`).join('')}</div><div class="bl">${Object.keys(st.dev).map(k => `<span>${k}</span>`).join('')}</div></div>
+<div class="card"><h3>Riwayat Kunjungan Terbaru <span class="cap">${num(v.total)} data</span></h3><p class="cap" style="margin:-6px 0 12px">Alamat diperkirakan dari koordinat pengunjung. HP dengan GPS biasanya akurat; laptop/PC hanya perkiraan dari jaringan sehingga bisa meleset jauh (lihat kolom Akurasi).</p><div class="tbw"><table class="wide"><thead><tr><th>Waktu</th><th>Negara</th><th>Provinsi</th><th>Kota/Kab.</th><th>Kecamatan / Kelurahan</th><th>Jalan / Alamat</th><th>Akurasi</th><th>Perangkat</th><th>Sistem Operasi</th><th>Browser</th><th>Video yang Diputar</th></tr></thead><tbody>${v.rows.length ? v.rows.map(r => `<tr><td>${fmt(r.w, 1)}</td><td>${esc(r.neg || '-')}</td><td>${esc(r.prov || '-')}</td><td>${esc(r.kota || '-')}</td><td>${esc([r.kec && 'Kec. ' + r.kec, r.kel && 'Kel. ' + r.kel].filter(Boolean).join(', ') || '-')}</td><td style="min-width:240px"><b style="font-weight:500">${esc(r.jalan || '-')}</b>${r.alamat ? `<div class="cap" style="white-space:normal">${esc(r.alamat)}</div>` : ''}</td><td>${r.acc !== '' && r.acc != null ? '±' + num(r.acc) + ' m' : '-'}</td><td>${esc(r.dev)}</td><td>${esc(r.os)}</td><td>${esc(r.br)}</td><td>${esc(r.video)}</td></tr>`).join('') : '<tr><td colspan="11" class="empty">Belum ada data kunjungan pada rentang ini</td></tr>'}</tbody></table></div><div class="pg"><span class="cap">Halaman ${v.page} dari ${pages}</span><div><button class="btn" data-act="vpg" data-id="${v.page - 1}"${v.page <= 1 ? ' disabled' : ''}>‹</button><button class="btn" data-act="vpg" data-id="${v.page + 1}"${v.page >= pages ? ' disabled' : ''}>›</button></div></div></div>`, refreshBtn);
+  }
 async function fetchVisits(pg) {
   S.f.page = pg || 1; const r = await api('visits', S.f);
   if (r.success) { S.adm.visits = r; drawDash(); } else toast(r.message || 'Gagal memuat kunjungan', 'err');
@@ -198,7 +175,7 @@ const ACT = {
   play(t, id) {
     if (S.perm !== 'ok') { toast('Aktifkan izin lokasi untuk memutar video', 'warn'); return askLoc(); }
     S.cur = id; drawLand(); scrollTo({ top: 0, behavior: 'smooth' });
-    const d = det(); api('logVisit', { lat: S.pos.lat, lng: S.pos.lng, dev: d.dev, os: d.os, br: d.br, vid: id });
+    const d = det(); api('logVisit', { lat: S.pos.lat, lng: S.pos.lng, acc: S.pos.acc, dev: d.dev, os: d.os, br: d.br, vid: id });
   },
   eye(t) { const i = t.previousElementSibling; i.type = i.type === 'password' ? 'text' : 'password'; },
   menu() { $('#adm').classList.toggle('open'); }, logout() { logout(); }, refresh() { loadAdm(); toast('Memperbarui data…'); },
