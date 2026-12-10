@@ -9,7 +9,7 @@ const IC = {
   eyeoff: '<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.3 6.8A17 17 0 0 0 2 12s4 7 10 7a10 10 0 0 0 4-.9"/>',
   trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12l5 5 9-10"/>', alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16h.01"/>',
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/>',
-  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>', dash: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3M14 9l2 2"/>', refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>', dash: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
   vid: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 9l5 3-5 3z"/>', out: '<path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>'
 };
 const ic = (n, s = 20) => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
@@ -111,7 +111,7 @@ function login() {
 
 // ===== Admin: shell & data =====
 function shell(a, title, body, act = '') {
-  app.innerHTML = `<div class="adm" id="adm"><div class="bd" data-act="menu"></div><aside class="sb"><div class="lb"><span class="lg">${ic('play', 18)}</span><div><b>Video Showcase</b><div class="cap">Admin Panel</div></div></div><nav><a href="#/admin" class="${a === 'd' ? 'on' : ''}">${ic('dash')} Dashboard Kunjungan</a><a href="#/admin/video" class="${a !== 'd' ? 'on' : ''}">${ic('vid')} Kelola Video</a></nav><button class="nv out" data-act="logout">${ic('out')} Keluar</button></aside><div class="mn"><header class="tb"><button class="ib mb" data-act="menu" aria-label="Menu">${ic('menu')}</button><h1>${title}</h1><div class="ta">${act}</div></header><main class="ct">${body}</main></div></div>`;
+  app.innerHTML = `<div class="adm" id="adm"><div class="bd" data-act="menu"></div><aside class="sb"><div class="lb"><span class="lg">${ic('play', 18)}</span><div><b>Video Showcase</b><div class="cap">Admin Panel</div></div></div><nav><a href="#/admin" class="${a === 'd' ? 'on' : ''}">${ic('dash')} Dashboard Kunjungan</a><a href="#/admin/video" class="${a !== 'd' ? 'on' : ''}">${ic('vid')} Kelola Video</a><button class="nv" data-act="pw">${ic('key')} Ubah Password</button></nav><button class="nv out" data-act="logout">${ic('out')} Keluar</button></aside><div class="mn"><header class="tb"><button class="ib mb" data-act="menu" aria-label="Menu">${ic('menu')}</button><h1>${title}</h1><div class="ta">${act}</div></header><main class="ct">${body}</main></div></div>`;
 }
 async function loadAdm() {
   if (S.admL) return;
@@ -170,6 +170,18 @@ const closeM = () => { const o = $('#ov'); if (o) o.remove(); };
 addEventListener('keydown', e => { if (e.key === 'Escape') closeM(); });
 const vById = id => ((S.adm || {}).videos || []).find(v => v.id === id);
 const ACT = {
+  pw() {
+    const f = (n, l, ac) => `<label>${l}<span class="pw"><input name="${n}" type="password" autocomplete="${ac}" required maxlength="100"><button type="button" class="ib" data-act="eye" aria-label="Tampilkan sandi">${ic('eye')}</button></span></label>`;
+    modal(`<form id="pwf"><div class="mh"><h3>Ubah Password</h3><button type="button" class="ib" data-act="close" aria-label="Tutup">${ic('x')}</button></div><div class="mb2">${f('o', 'Kata sandi saat ini', 'current-password')}${f('n', 'Kata sandi baru', 'new-password')}${f('c', 'Ulangi kata sandi baru', 'new-password')}<p class="cap" style="margin-top:-4px">Minimal 10 karakter dan mengandung huruf serta angka. Perangkat lain yang sedang login akan otomatis keluar.</p><div class="err" id="pwe" hidden style="margin-top:12px"></div></div><div class="mf"><button type="button" class="btn" data-act="close">Batal</button><button class="btn p" id="pwb">Simpan Kata Sandi</button></div></form>`, 460);
+    $('#pwf').onsubmit = async e => {
+      e.preventDefault(); const f = e.target, x = $('#pwe'), n = f.n.value, err = m => { x.hidden = false; x.textContent = m; };
+      if (n !== f.c.value) return err('Ulangi kata sandi baru dengan benar');
+      if (n.length < 10 || !/[A-Za-z]/.test(n) || !/\d/.test(n)) return err('Kata sandi baru minimal 10 karakter dan harus mengandung huruf serta angka');
+      const b = $('#pwb'); b.disabled = true; b.textContent = 'Menyimpan…'; x.hidden = true;
+      const r = await api('changePassword', { oldPassword: f.o.value, newPassword: n });
+      if (r.success) { LS.set('tok', r.token); closeM(); toast('Kata sandi berhasil diubah', 'ok'); } else { b.disabled = false; b.textContent = 'Simpan Kata Sandi'; err(r.message || 'Gagal mengubah kata sandi'); }
+    };
+  },
   close: closeM, priv: privInfo, more() { S.more += 8; drawGrid(); }, loc: askLoc,
   tonton() { const f = $('#pf'); if (f) { f.src = f.src + (f.src.includes('?') ? '&' : '?') + 'autoplay=1'; f.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
   play(t, id) {
