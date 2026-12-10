@@ -135,15 +135,27 @@ function drawDash() {
 <div class="card"><h3>Riwayat Kunjungan Terbaru <span class="cap">${num(v.total)} data</span></h3><div class="tbw"><table><thead><tr><th>Waktu</th><th>Kota</th><th>Negara</th><th>Perangkat</th><th>Sistem Operasi</th><th>Browser</th><th>Video yang Diputar</th></tr></thead><tbody>${v.rows.length ? v.rows.map(r => `<tr><td>${fmt(r.w, 1)}</td><td>${esc(r.kota || '-')}</td><td>${esc(r.negara || '-')}</td><td>${esc(r.dev)}</td><td>${esc(r.os)}</td><td>${esc(r.br)}</td><td>${esc(r.video)}</td></tr>`).join('') : '<tr><td colspan="7" class="empty">Belum ada data kunjungan pada rentang ini</td></tr>'}</tbody></table></div><div class="pg"><span class="cap">Halaman ${v.page} dari ${pages}</span><div><button class="btn" data-act="vpg" data-id="${v.page - 1}"${v.page <= 1 ? ' disabled' : ''}>‹</button><button class="btn" data-act="vpg" data-id="${v.page + 1}"${v.page >= pages ? ' disabled' : ''}>›</button></div></div></div>`, refreshBtn);
   drawMap(st.pts);
 }
-let mapsP;
-function loadMaps(k) { if (!k) return Promise.reject(); if (window.google && google.maps) return Promise.resolve(); return mapsP || (mapsP = new Promise((ok, no) => { window.__gm = ok; const s = document.createElement('script'); s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(k) + '&callback=__gm'; s.onerror = no; document.head.appendChild(s); })); }
+let lfP;
+function loadLeaflet() { // dimuat hanya saat dashboard dibuka (landing tetap ringan)
+  if (window.L) return Promise.resolve();
+  return lfP || (lfP = new Promise((ok, no) => {
+    const c = document.createElement('link'); c.rel = 'stylesheet'; c.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'; c.integrity = 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY='; c.crossOrigin = ''; document.head.appendChild(c);
+    const s = document.createElement('script'); s.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'; s.integrity = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo='; s.crossOrigin = ''; s.onload = ok; s.onerror = () => { lfP = null; no(); }; document.head.appendChild(s);
+  }));
+}
 function drawMap(pts) {
-  const el = $('#map'); if (!el) return;
-  loadMaps(S.adm.mapsKey).then(() => {
-    const m = new google.maps.Map(el, { mapTypeId: 'satellite', zoom: 4, center: { lat: -2.5, lng: 118 }, disableDefaultUI: true, zoomControl: true }), b = new google.maps.LatLngBounds();
-    pts.forEach(p => { const pos = { lat: p.lat, lng: p.lng }; b.extend(pos); new google.maps.Marker({ position: pos, map: m, title: (p.kota || 'Lokasi') + ': ' + p.n, icon: { path: google.maps.SymbolPath.CIRCLE, scale: p.n > 100 ? 12 : 8, fillColor: p.n > 100 ? '#7C5CFF' : '#A78BFA', fillOpacity: .95, strokeColor: '#fff', strokeWeight: 2 } }); });
-    if (pts.length > 1) m.fitBounds(b, 40); else if (pts.length) { m.setCenter(b.getCenter()); m.setZoom(10); }
-  }).catch(() => { el.innerHTML = '<div class="empty">Peta belum aktif. Isi <code>MAPS_KEY</code> di Script Properties dan aktifkan Maps JavaScript API.</div>'; });
+  const el = $('#map'); if (!el) return; const C = window.APP_CONFIG || {};
+  loadLeaflet().then(() => {
+    if (!$('#map')) return;
+    try { if (S.map) S.map.remove(); } catch (e) {}
+    const m = S.map = L.map(el, { worldCopyJump: true }).setView([-2.5, 118], 4);
+    L.tileLayer(C.MAP_TILES || 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 18, attribution: C.MAP_ATTR || 'Tiles © Esri' }).addTo(m);
+    if (C.MAP_LABELS) L.tileLayer(C.MAP_LABELS, { maxZoom: 18 }).addTo(m);
+    const b = [];
+    pts.forEach(p => { b.push([p.lat, p.lng]); L.circleMarker([p.lat, p.lng], { radius: p.n > 100 ? 12 : 8, color: '#fff', weight: 2, fillColor: p.n > 100 ? '#7C5CFF' : '#A78BFA', fillOpacity: .95 }).addTo(m).bindTooltip((p.kota || 'Lokasi') + ': ' + p.n); });
+    if (b.length > 1) m.fitBounds(b, { padding: [40, 40], maxZoom: 12 }); else if (b.length) m.setView(b[0], 10);
+    setTimeout(() => m.invalidateSize(), 50);
+  }).catch(() => { el.innerHTML = '<div class="empty">Peta tidak dapat dimuat. Periksa koneksi internet Anda.</div>'; });
 }
 async function fetchVisits(pg) {
   S.f.page = pg || 1; const r = await api('visits', S.f);
