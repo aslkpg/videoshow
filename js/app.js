@@ -1,0 +1,239 @@
+'use strict';
+const GAS = (window.APP_CONFIG || {}).GAS_URL, $ = (s, r = document) => r.querySelector(s), app = $('#app');
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LS = { get(k) { try { return JSON.parse(localStorage.getItem('vs:' + k)); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('vs:' + k, JSON.stringify(v)); } catch (e) {} }, del(k) { try { localStorage.removeItem('vs:' + k); } catch (e) {} } };
+const IC = {
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>', pin: '<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+  play: '<path d="M7 5l12 7-12 7z"/>', info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>', search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4-4"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>', eye: '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  eyeoff: '<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3.2 3.9M6.3 6.8A17 17 0 0 0 2 12s4 7 10 7a10 10 0 0 0 4-.9"/>',
+  trash: '<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', x: '<path d="M6 6l12 12M18 6L6 18"/>', check: '<path d="M5 12l5 5 9-10"/>', alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16h.01"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>', copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h10"/>',
+  refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/>', dash: '<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>',
+  vid: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M10 9l5 3-5 3z"/>', out: '<path d="M9 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h4M16 8l4 4-4 4M20 12H9"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>'
+};
+const ic = (n, s = 20) => `<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${IC[n]}</svg>`;
+const S = { view: '', vids: [], players: {}, perm: 'ask', cur: null, more: 8, adm: null, f: {}, q: { q: '', p: '', s: '', pg: 1 }, add: { urls: '', items: [], desk: '', on: true } };
+const rid = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+const fmt = (iso, t) => { try { return new Date(iso).toLocaleString('id-ID', Object.assign({ day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Makassar' }, t ? { hour: '2-digit', minute: '2-digit' } : {})); } catch (e) { return ''; } };
+const num = n => Number(n || 0).toLocaleString('id-ID');
+function toast(m, t = 'info') { const e = document.createElement('div'); e.className = 'toast ' + t; e.textContent = m; $('#toasts').appendChild(e); setTimeout(() => e.remove(), 3800); }
+function det() {
+  const u = navigator.userAgent, mac = /Macintosh/.test(u), tab = /iPad|Tablet|Android(?!.*Mobile)/i.test(u) || (mac && navigator.maxTouchPoints > 1), hp = /Mobi|iPhone|Android.*Mobile/i.test(u);
+  const os = /Windows/.test(u) ? 'Windows' : /iPhone|iPad|iPod/.test(u) || (mac && tab) ? 'iOS' : /Android/.test(u) ? 'Android' : mac ? 'macOS' : /CrOS/.test(u) ? 'ChromeOS' : /Linux/.test(u) ? 'Linux' : 'Lainnya';
+  const br = /Edg\//.test(u) ? 'Edge' : /OPR\//.test(u) ? 'Opera' : /Firefox\//.test(u) ? 'Firefox' : /Chrome\//.test(u) ? 'Chrome' : /Safari\//.test(u) ? 'Safari' : 'Lainnya';
+  return { dev: tab ? 'Tablet' : hp ? 'HP' : (os === 'Windows' || os === 'Linux') && screen.width > 1680 ? 'PC' : 'Laptop', os, br };
+}
+
+// ===== API: timeout, retry, reqId (aman diulang) =====
+async function api(action, data = {}) {
+  const read = /^(adminBoot|visits|cek)$/.test(action), max = action === 'cek' ? 1 : 3, to = action === 'cek' || !read ? 90000 : 25000;
+  const body = JSON.stringify(Object.assign({ action, token: LS.get('tok'), reqId: read ? undefined : rid() }, data));
+  for (let i = 0; i < max; i++) {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), to);
+    try {
+      const r = await fetch(GAS, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body, signal: ac.signal });
+      clearTimeout(t); const j = await r.json();
+      if (j.code === 401) logout(true);
+      return j;
+    } catch (e) {
+      clearTimeout(t);
+      if (i === max - 1) return { success: false, message: navigator.onLine ? 'Server lambat atau tidak dapat dihubungi' : 'Anda sedang offline' };
+      await new Promise(r => setTimeout(r, 700 * (i + 1)));
+    }
+  }
+}
+
+// ===== Router =====
+const ROUTES = { '': landing, 'masuk': login, 'admin': dash, 'admin/video': vids, 'admin/tambah': tambah };
+function route() {
+  const h = location.hash.replace(/^#\/?/, ''); closeM();
+  if (h.startsWith('admin') && !LS.get('tok')) { location.hash = '#/masuk'; return; }
+  (ROUTES[h] || landing)();
+}
+addEventListener('hashchange', route);
+function logout(exp) { LS.del('tok'); LS.del('adm'); S.adm = null; location.hash = '#/'; if (exp) toast('Sesi berakhir, silakan masuk lagi', 'warn'); }
+
+// ===== Landing publik =====
+const cid = () => S.cur || (S.vids[0] || {}).id;
+const thumb = (v, lock) => `<div class="tw"><span class="tt">${esc(v.judul)}</span>${v.thumb ? `<img src="${esc(v.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}${lock ? `<span class="lk">${ic('lock')}</span>` : ''}</div>`;
+function landing() {
+  S.view = 'land'; if (!S.vids.length) S.vids = LS.get('pub') || [];
+  app.innerHTML = `<header class="top"><b class="brand">Video Showcase</b><a class="ib" href="#/masuk" aria-label="Login admin">${ic('lock')}</a></header><main class="wrap"><div id="hero"></div><div class="sh"><h2>Video Lainnya <span class="pill" id="lp">Terkunci</span></h2><span class="cap" id="cnt"></span></div><div class="grid" id="grid"></div><div class="mc"><button class="btn" id="more" data-act="more">Lihat lebih banyak</button></div></main><div class="priv">${ic('info', 16)} Kami mencatat lokasi dan jenis perangkat kunjungan Anda. <a href="#" data-act="priv">Pelajari selengkapnya</a></div><footer class="ft"><nav><a href="#" data-act="priv">Tentang</a><a href="#" data-act="priv">Kebijakan Privasi</a><a href="#" data-act="priv">Kontak</a></nav><span class="cap">© 2026 Video Showcase</span></footer>`;
+  S.pub = loadPublic(); drawLand(); if (S.perm !== 'ok' && S.perm !== 'verif') askLoc();
+}
+async function loadPublic() {
+  try { const r = await (await fetch(GAS + '?action=publicBoot')).json(); if (r.success && JSON.stringify(r.videos) !== JSON.stringify(S.vids)) { S.vids = r.videos; LS.set('pub', r.videos); } } catch (e) {}
+  S.loaded = true; drawLand();
+}
+function drawLand() { if (S.view === 'land') { drawHero(); drawGrid(); } }
+function drawHero() {
+  const el = $('#hero'); if (!el) return;
+  const cur = S.vids.find(v => v.id === cid()), ok = S.perm === 'ok' && cur && S.players[cur.id];
+  const key = [S.perm, cur && cur.id, ok ? 1 : 0, S.vids.length, S.loaded, S.err].join('|'); if (el.dataset.k === key) return; el.dataset.k = key;
+  if (!cur) { el.innerHTML = S.loaded ? `<div class="empty card">${ic('vid', 32)}<p>Belum ada video untuk ditampilkan</p></div>` : '<div class="player sk"></div>'; return; }
+  if (ok) el.innerHTML = `<div class="hero"><div class="player"><iframe id="pf" src="${esc(S.players[cur.id])}" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"></iframe></div><div class="info"><span class="pill ac"><i class="dot"></i>Sedang diputar</span><h1>${esc(cur.judul)}</h1><p>${esc(cur.deskripsi)}</p><button class="btn p" data-act="tonton">${ic('play', 16)} Tonton</button></div></div>`;
+  else el.innerHTML = `<div class="player gate">${cur.thumb ? `<img class="bg" src="${esc(cur.thumb)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<div class="gc card">${S.perm === 'verif' ? '<div class="spin"></div><h3>Memverifikasi lokasi…</h3>' : `<div class="gi">${ic('pin')}</div><h3>Izin Lokasi Diperlukan</h3><p>Akses lokasi Anda diperlukan untuk memutar video. Silakan aktifkan izin lokasi pada browser Anda untuk melanjutkan.</p>${S.err ? `<p class="err">${esc(S.err)}</p>` : ''}<button class="btn p w" data-act="loc">Izinkan Lokasi</button><button class="lnk" data-act="loc">Coba lagi</button>`}</div></div>`;
+}
+function drawGrid() {
+  const el = $('#grid'); if (!el) return; const ok = S.perm === 'ok';
+  $('#cnt').textContent = S.vids.length ? S.vids.length + ' video' : ''; $('#lp').style.display = ok ? 'none' : '';
+  el.innerHTML = !S.vids.length && !S.loaded ? Array(8).fill('<div class="vc sk"><div class="tw"></div></div>').join('') :
+    S.vids.slice(0, S.more).map(v => { const on = ok && v.id === cid(); return `<button class="vc${ok ? '' : ' lock'}${on ? ' on' : ''}" data-act="play" data-id="${esc(v.id)}">${thumb(v, !ok)}<div class="vb"><b>${esc(v.judul)}</b><div class="mt"><span class="pill">${esc(v.platform)}</span>${on ? '<span class="pill ac">Sedang diputar</span>' : `<span class="cap">${fmt(v.tgl)}</span>`}</div></div></button>`; }).join('');
+  $('#more').style.display = S.vids.length > S.more ? '' : 'none';
+}
+function askLoc() {
+  S.perm = 'ask'; S.err = '';
+  if (!navigator.geolocation) { S.perm = 'denied'; S.err = 'Browser Anda tidak mendukung lokasi.'; return drawLand(); }
+  drawLand();
+  navigator.geolocation.getCurrentPosition(async p => { S.pos = { lat: p.coords.latitude, lng: p.coords.longitude }; S.perm = 'verif'; drawLand(); await visit(); },
+    e => { S.perm = 'denied'; S.err = e.code === 1 ? 'Izin lokasi ditolak. Aktifkan lewat pengaturan browser, lalu coba lagi.' : 'Lokasi tidak dapat dibaca. Pastikan lokasi perangkat aktif, lalu coba lagi.'; drawLand(); },
+    { enableHighAccuracy: false, timeout: 20000, maximumAge: 600000 });
+}
+async function visit(id) {
+  await S.pub; id = id || cid() || ''; const d = det();
+  const r = await api('logVisit', { lat: S.pos.lat, lng: S.pos.lng, dev: d.dev, os: d.os, br: d.br, vid: id });
+  if (r.success) { S.players = r.players || {}; S.perm = 'ok'; S.err = ''; } else { S.perm = 'denied'; S.err = r.message || 'Gagal memverifikasi lokasi'; }
+  drawLand();
+}
+function privInfo() { modal(`<div class="mh"><h3>Data yang kami catat</h3><button class="ib" data-act="close">${ic('x')}</button></div><div class="mb2"><p>Saat Anda menonton video, kami mencatat: <b>koordinat lokasi</b> (dikonversi menjadi kota dan negara), <b>jenis perangkat</b>, <b>sistem operasi</b>, <b>browser</b>, waktu, dan <b>video yang diputar</b>.</p><p style="margin-top:10px;color:var(--t2)">Data hanya dilihat oleh admin untuk statistik kunjungan. Anda dapat menolak izin lokasi, tetapi video tidak dapat diputar tanpa izin tersebut.</p></div><div class="mf"><button class="btn p" data-act="close">Mengerti</button></div>`, 480); }
+
+// ===== Login =====
+function login() {
+  S.view = 'login'; if (LS.get('tok')) { location.hash = '#/admin'; return; }
+  app.innerHTML = `<div class="lw"><form class="card lc" id="lf"><div class="lb"><span class="lg">${ic('play', 18)}</span><b>Video Showcase</b></div><hr><h2>Login Admin</h2><label>Email<input name="e" type="email" autocomplete="username" required placeholder="admin@email.com"></label><label>Kata Sandi<span class="pw"><input name="p" type="password" autocomplete="current-password" required placeholder="Masukkan kata sandi"><button type="button" class="ib" data-act="eye" aria-label="Tampilkan sandi">${ic('eye')}</button></span></label><div class="err" id="le" hidden></div><button class="btn p w" id="lbtn">Masuk</button></form><a class="lnk" href="#/">Kembali ke Halaman Utama</a></div>`;
+  $('#lf').onsubmit = async e => {
+    e.preventDefault(); const f = e.target, b = $('#lbtn'); b.disabled = true; b.textContent = 'Memeriksa…';
+    const r = await api('login', { email: f.e.value, password: f.p.value }); b.disabled = false; b.textContent = 'Masuk';
+    if (r.success) { LS.set('tok', r.token); location.hash = '#/admin'; } else { const x = $('#le'); x.hidden = false; x.textContent = r.message || 'Gagal masuk'; }
+  };
+}
+
+// ===== Admin: shell & data =====
+function shell(a, title, body, act = '') {
+  app.innerHTML = `<div class="adm" id="adm"><div class="bd" data-act="menu"></div><aside class="sb"><div class="lb"><span class="lg">${ic('play', 18)}</span><div><b>Video Showcase</b><div class="cap">Admin Panel</div></div></div><nav><a href="#/admin" class="${a === 'd' ? 'on' : ''}">${ic('dash')} Dashboard Kunjungan</a><a href="#/admin/video" class="${a !== 'd' ? 'on' : ''}">${ic('vid')} Kelola Video</a></nav><button class="nv out" data-act="logout">${ic('out')} Keluar</button></aside><div class="mn"><header class="tb"><button class="ib mb" data-act="menu" aria-label="Menu">${ic('menu')}</button><h1>${title}</h1><div class="ta">${act}</div></header><main class="ct">${body}</main></div></div>`;
+}
+async function loadAdm() {
+  if (S.admL) return;
+  if (!S.adm) { const c = LS.get('adm'); if (c) { S.adm = c; redraw(); } }
+  S.admL = true; const r = await api('adminBoot'); S.admL = false;
+  if (r.success) { S.adm = r; LS.set('adm', r); redraw(); } else if (r.code !== 401) toast(r.message || 'Gagal memuat data', 'err');
+}
+function redraw() { if (S.view === 'dash') drawDash(); else if (S.view === 'vids') drawVids(); }
+const refreshBtn = `<button class="btn" data-act="refresh">${ic('refresh', 16)} <span>Perbarui</span></button>`;
+
+// ===== Admin: dashboard =====
+function dash() { S.view = 'dash'; drawDash(); loadAdm(); }
+function drawDash() {
+  if (S.view !== 'dash') return; const A = S.adm;
+  if (!A) return shell('d', 'Dashboard Kunjungan', '<div class="sg">' + '<div class="card sk h"></div>'.repeat(4) + '</div><div class="card sk" style="height:340px"></div>');
+  const v = A.visits, st = v.stats, mob = st.dev.HP + st.dev.Tablet, dsk = st.dev.Laptop + st.dev.PC, pc = n => (st.total ? Math.round(n * 100 / st.total) : 0) + '%', mx = Math.max(1, ...Object.values(st.dev)), pages = Math.max(1, Math.ceil(v.total / v.per)), f = S.f;
+  const card = (l, n, p) => `<div class="card stc"><span class="cap">${l}</span><b>${num(n)}</b>${p ? `<span class="pill">${p}</span>` : ''}</div>`;
+  shell('d', 'Dashboard Kunjungan', `<div class="sg">${card('Total Kunjungan', st.total)}${card('Kunjungan Hari Ini', st.hari)}${card('Perangkat Mobile', mob, pc(mob))}${card('Perangkat Desktop', dsk, pc(dsk))}</div>
+<div class="card fb"><label>Dari tanggal<input type="date" id="ff" value="${esc(f.from || '')}"></label><label>Sampai tanggal<input type="date" id="ft" value="${esc(f.to || '')}"></label><label>Video<select id="fv"><option value="">Semua Video</option>${A.videos.map(x => `<option value="${esc(x.id)}"${f.vid === x.id ? ' selected' : ''}>${esc(x.judul)}</option>`).join('')}</select></label><label>Perangkat<select id="fd"><option value="">Semua Perangkat</option>${['HP', 'Laptop', 'PC', 'Tablet'].map(x => `<option${f.dev === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label><button class="btn p" data-act="apply">Terapkan</button></div>
+<div class="two"><div class="card"><h3>Peta Satelit — Sebaran Pengunjung</h3><div id="map"></div></div><div class="card"><h3>Kunjungan per Perangkat <span class="cap">Total: ${num(st.total)}</span></h3><div class="bars">${Object.keys(st.dev).map(k => `<div class="bc"><span class="cap">${num(st.dev[k])}</span><div class="bar" style="height:${Math.round(st.dev[k] / mx * 85)}%"></div></div>`).join('')}</div><div class="bl">${Object.keys(st.dev).map(k => `<span>${k}</span>`).join('')}</div></div></div>
+<div class="card"><h3>Riwayat Kunjungan Terbaru <span class="cap">${num(v.total)} data</span></h3><div class="tbw"><table><thead><tr><th>Waktu</th><th>Kota</th><th>Negara</th><th>Perangkat</th><th>Sistem Operasi</th><th>Browser</th><th>Video yang Diputar</th></tr></thead><tbody>${v.rows.length ? v.rows.map(r => `<tr><td>${fmt(r.w, 1)}</td><td>${esc(r.kota || '-')}</td><td>${esc(r.negara || '-')}</td><td>${esc(r.dev)}</td><td>${esc(r.os)}</td><td>${esc(r.br)}</td><td>${esc(r.video)}</td></tr>`).join('') : '<tr><td colspan="7" class="empty">Belum ada data kunjungan pada rentang ini</td></tr>'}</tbody></table></div><div class="pg"><span class="cap">Halaman ${v.page} dari ${pages}</span><div><button class="btn" data-act="vpg" data-id="${v.page - 1}"${v.page <= 1 ? ' disabled' : ''}>‹</button><button class="btn" data-act="vpg" data-id="${v.page + 1}"${v.page >= pages ? ' disabled' : ''}>›</button></div></div></div>`, refreshBtn);
+  drawMap(st.pts);
+}
+let mapsP;
+function loadMaps(k) { if (!k) return Promise.reject(); if (window.google && google.maps) return Promise.resolve(); return mapsP || (mapsP = new Promise((ok, no) => { window.__gm = ok; const s = document.createElement('script'); s.src = 'https://maps.googleapis.com/maps/api/js?key=' + encodeURIComponent(k) + '&callback=__gm'; s.onerror = no; document.head.appendChild(s); })); }
+function drawMap(pts) {
+  const el = $('#map'); if (!el) return;
+  loadMaps(S.adm.mapsKey).then(() => {
+    const m = new google.maps.Map(el, { mapTypeId: 'satellite', zoom: 4, center: { lat: -2.5, lng: 118 }, disableDefaultUI: true, zoomControl: true }), b = new google.maps.LatLngBounds();
+    pts.forEach(p => { const pos = { lat: p.lat, lng: p.lng }; b.extend(pos); new google.maps.Marker({ position: pos, map: m, title: (p.kota || 'Lokasi') + ': ' + p.n, icon: { path: google.maps.SymbolPath.CIRCLE, scale: p.n > 100 ? 12 : 8, fillColor: p.n > 100 ? '#7C5CFF' : '#A78BFA', fillOpacity: .95, strokeColor: '#fff', strokeWeight: 2 } }); });
+    if (pts.length > 1) m.fitBounds(b, 40); else if (pts.length) { m.setCenter(b.getCenter()); m.setZoom(10); }
+  }).catch(() => { el.innerHTML = '<div class="empty">Peta belum aktif. Isi <code>MAPS_KEY</code> di Script Properties dan aktifkan Maps JavaScript API.</div>'; });
+}
+async function fetchVisits(pg) {
+  S.f.page = pg || 1; const r = await api('visits', S.f);
+  if (r.success) { S.adm.visits = r; drawDash(); } else toast(r.message || 'Gagal memuat kunjungan', 'err');
+}
+
+// ===== Admin: kelola video =====
+function vids() { S.view = 'vids'; drawVids(); loadAdm(); }
+function drawVids() {
+  if (S.view !== 'vids') return;
+  shell('v', 'Kelola Video', `<p class="cap" style="margin-bottom:16px">Daftar semua video yang ditampilkan pada halaman publik.</p><div class="card fb" style="grid-template-columns:1fr"><label style="margin:0"><input id="vq" placeholder="Cari judul..." value="${esc(S.q.q)}"></label><div class="pl" style="margin:0"><select id="vp"><option value="">Semua Platform</option>${['YouTube', 'Google Drive', 'Vimeo', 'TikTok', 'Facebook'].map(x => `<option${S.q.p === x ? ' selected' : ''}>${x}</option>`).join('')}</select><select id="vs"><option value="">Status: Semua</option><option${S.q.s === 'Aktif' ? ' selected' : ''}>Aktif</option><option${S.q.s === 'Nonaktif' ? ' selected' : ''}>Nonaktif</option></select></div></div><div class="card"><div class="tbw"><table><thead><tr><th>Thumbnail</th><th>Judul</th><th>Platform</th><th>Tanggal Unggah</th><th>Status</th><th>Aksi</th></tr></thead><tbody id="vr"></tbody></table></div><div class="pg" id="vg"></div></div>`, `<a class="btn p" href="#/admin/tambah">+ <span>Tambah Video</span></a>`);
+  drawRows();
+}
+function drawRows() {
+  const A = S.adm, el = $('#vr'); if (!el) return;
+  if (!A) { el.innerHTML = '<tr><td colspan="6"><div class="sk" style="height:120px"></div></td></tr>'; return; }
+  const q = S.q, l = A.videos.filter(v => (!q.q || v.judul.toLowerCase().includes(q.q.toLowerCase())) && (!q.p || v.platform === q.p) && (!q.s || v.status === q.s)), per = 8, pages = Math.max(1, Math.ceil(l.length / per)); q.pg = Math.min(q.pg, pages);
+  el.innerHTML = l.length ? l.slice((q.pg - 1) * per, q.pg * per).map(v => `<tr><td>${thumb(v)}</td><td style="min-width:200px;font-weight:500">${esc(v.judul)}</td><td><span class="pill">${esc(v.platform)}</span></td><td>${fmt(v.tgl)}</td><td><span class="pill ${v.status === 'Aktif' ? 'ok' : ''}">${esc(v.status)}</span></td><td><div class="ac2"><button class="ib" data-act="edit" data-id="${esc(v.id)}" aria-label="Ubah">${ic('edit')}</button><button class="ib" data-act="tgl" data-id="${esc(v.id)}" aria-label="Aktifkan/nonaktifkan">${ic(v.status === 'Aktif' ? 'eye' : 'eyeoff')}</button><button class="ib dn" data-act="del" data-id="${esc(v.id)}" aria-label="Hapus">${ic('trash')}</button></div></td></tr>`).join('') : `<tr><td colspan="6" class="empty">${A.videos.length ? 'Tidak ada video yang cocok' : 'Belum ada video. Tempel tautan video pertama Anda.'}</td></tr>`;
+  $('#vg').innerHTML = `<span class="cap">Menampilkan ${l.length} dari ${A.videos.length} video</span><div><button class="btn" data-act="qpg" data-id="${q.pg - 1}"${q.pg <= 1 ? ' disabled' : ''}>‹</button><span class="cap">${q.pg}/${pages}</span><button class="btn" data-act="qpg" data-id="${q.pg + 1}"${q.pg >= pages ? ' disabled' : ''}>›</button></div>`;
+}
+function setVids(r) { if (r.success) { S.adm = Object.assign(S.adm || {}, { videos: r.videos }); LS.set('adm', S.adm); } }
+
+// ===== Admin: tambah video =====
+function tambah() { S.view = 'add'; drawAdd(); if (!S.adm) loadAdm(); }
+function drawAdd() {
+  const a = S.add;
+  shell('v', 'Tambah Video', `<p class="cap" style="margin-bottom:14px"><a href="#/admin/video">← Kembali</a> &nbsp;/&nbsp; Kelola Video &gt; Tambah Video</p><div class="card" style="margin-bottom:16px"><h3>Tautan Video</h3><label>Tempel tautan video (satu per baris)<textarea id="au" rows="4" placeholder="https://www.youtube.com/watch?v=...">${esc(a.urls)}</textarea></label><p class="cap" style="margin:-6px 0 12px">Mendukung YouTube, Google Drive, Vimeo, TikTok, Facebook</p><button class="btn" id="bc" data-act="cek">${ic('link', 16)} Periksa Tautan</button></div>
+${a.items.length ? `<div class="card" style="margin-bottom:16px"><h3>Pratinjau <span class="pill">${a.items.length} Tautan Terdeteksi</span></h3><div class="pl">${a.items.map((i, n) => `<div class="pc${i.ok ? '' : ' bad'}"><div class="ph"><span class="pill">${esc(i.platform || '?')}</span><span class="st ${i.ok ? 'ok' : 'no'}">${ic(i.ok ? 'check' : 'x', 14)} ${i.ok ? 'Dapat diputar' : 'Gagal diputar'}</span></div>${i.ok ? `<div class="pv" data-act="prev" data-id="${n}">${thumb({ judul: i.judul || 'Pratinjau', thumb: i.thumb })}<span class="pb">${ic('play', 24)}</span></div><label style="margin:0">Judul <span class="pill ac">Otomatis</span><input data-j="${n}" value="${esc(i.judul)}" maxlength="120"></label>` : `<div class="pv err">${ic('alert', 24)}<p class="err">${esc(i.msg)}</p></div>`}<div class="cap u" style="margin-top:8px">${esc(i.url)}</div></div>`).join('')}</div></div>
+<div class="card"><h3>Detail Video</h3><label>Deskripsi (berlaku untuk semua tautan)<textarea id="ad" rows="3" maxlength="500" placeholder="Tambahkan deskripsi singkat mengenai video ini...">${esc(a.desk)}</textarea></label><div class="tgl"><div><b>Tampilkan di Landing Page</b><div class="cap">Video akan langsung terlihat oleh pengunjung publik.</div></div><button class="sw${a.on ? ' on' : ''}" data-act="sw" aria-label="Tampilkan di landing page"></button></div></div><div class="sa"><a class="btn" href="#/admin/video">Batal</a><button class="btn p" id="bs" data-act="save">Simpan</button></div>` : ''}`);
+}
+
+// ===== Modal & aksi =====
+function modal(h, w = 480) { closeM(); const o = document.createElement('div'); o.className = 'ov'; o.id = 'ov'; o.innerHTML = `<div class="md card" style="max-width:${w}px" role="dialog">${h}</div>`; o.onclick = e => { if (e.target === o) closeM(); }; document.body.appendChild(o); }
+const closeM = () => { const o = $('#ov'); if (o) o.remove(); };
+addEventListener('keydown', e => { if (e.key === 'Escape') closeM(); });
+const vById = id => ((S.adm || {}).videos || []).find(v => v.id === id);
+const ACT = {
+  close: closeM, priv: privInfo, more() { S.more += 8; drawGrid(); }, loc: askLoc,
+  tonton() { const f = $('#pf'); if (f) { f.src = f.src + (f.src.includes('?') ? '&' : '?') + 'autoplay=1'; f.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
+  play(t, id) {
+    if (S.perm !== 'ok') { toast('Aktifkan izin lokasi untuk memutar video', 'warn'); return askLoc(); }
+    S.cur = id; drawLand(); scrollTo({ top: 0, behavior: 'smooth' });
+    const d = det(); api('logVisit', { lat: S.pos.lat, lng: S.pos.lng, dev: d.dev, os: d.os, br: d.br, vid: id });
+  },
+  eye(t) { const i = t.previousElementSibling; i.type = i.type === 'password' ? 'text' : 'password'; },
+  menu() { $('#adm').classList.toggle('open'); }, logout() { logout(); }, refresh() { loadAdm(); toast('Memperbarui data…'); },
+  apply() { S.f = { from: $('#ff').value, to: $('#ft').value, vid: $('#fv').value, dev: $('#fd').value }; fetchVisits(1); }, vpg(t, p) { fetchVisits(Number(p)); },
+  qpg(t, p) { S.q.pg = Number(p); drawRows(); },
+  async tgl(t, id) {
+    const v = vById(id), old = v.status; v.status = old === 'Aktif' ? 'Nonaktif' : 'Aktif'; drawRows();
+    const r = await api('toggleVideo', { id }); if (r.success) { setVids(r); toast(v.status === 'Aktif' ? 'Video ditampilkan' : 'Video disembunyikan', 'ok'); } else { v.status = old; drawRows(); toast(r.message, 'err'); }
+  },
+  del(t, id) { const v = vById(id); modal(`<div class="dl"><div class="gi">${ic('trash')}</div><h3>Hapus video ini?</h3><p>Tindakan ini tidak dapat dibatalkan. Video “${esc(v.judul)}” akan dihapus permanen dari daftar showcase.</p><div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" data-act="close">Batal</button><button class="btn d" data-act="delok" data-id="${esc(id)}">Hapus</button></div></div>`, 420); },
+  async delok(t, id) {
+    closeM(); const keep = S.adm.videos; S.adm.videos = keep.filter(v => v.id !== id); drawRows();
+    const r = await api('deleteVideo', { id }); if (r.success) { setVids(r); toast('Video dihapus', 'ok'); } else { S.adm.videos = keep; drawRows(); toast(r.message, 'err'); }
+  },
+  edit(t, id) {
+    const v = vById(id);
+    modal(`<div class="mh"><h3>Ubah Video</h3><button class="ib" data-act="close" aria-label="Tutup">${ic('x')}</button></div><div class="mb2"><div class="player sm"><iframe src="${esc(v.embed)}" allowfullscreen></iframe></div><label>Judul<input id="ej" value="${esc(v.judul)}" maxlength="120"></label><label>Deskripsi<textarea id="ed" rows="3" maxlength="500">${esc(v.deskripsi)}</textarea></label><label>Tautan Asli<span class="pw"><input readonly value="${esc(v.link)}"><button type="button" class="ib" data-act="copy" data-id="${esc(v.link)}" aria-label="Salin">${ic('copy')}</button></span></label><div class="tr2"><div id="et">${thumb(v)}</div><div style="flex:1"><b>Thumbnail</b><div class="cap">Diambil otomatis dari tautan</div></div><button class="btn" data-act="regen" data-id="${esc(id)}">${ic('refresh', 16)} Ganti Thumbnail Otomatis</button></div></div><div class="mf"><button class="btn" data-act="close">Batal</button><button class="btn p" data-act="saveEdit" data-id="${esc(id)}">Simpan Perubahan</button></div>`, 720);
+  },
+  copy(t, v) { navigator.clipboard.writeText(v).then(() => toast('Tautan disalin', 'ok'), () => toast('Gagal menyalin', 'err')); },
+  async regen(t, id) { t.disabled = true; const r = await api('updateVideo', { id, regen: true }); t.disabled = false; if (r.success) { setVids(r); $('#et').innerHTML = thumb(vById(id)); drawRows(); toast('Thumbnail diperbarui', 'ok'); } else toast(r.message, 'err'); },
+  async saveEdit(t, id) {
+    const v = vById(id), j = $('#ej').value.trim(), d = $('#ed').value.trim(); if (!j) return toast('Judul wajib diisi', 'warn');
+    const old = { j: v.judul, d: v.deskripsi }; v.judul = j; v.deskripsi = d; closeM(); drawRows();
+    const r = await api('updateVideo', { id, judul: j, deskripsi: d }); if (r.success) { setVids(r); toast('Perubahan disimpan', 'ok'); } else { v.judul = old.j; v.deskripsi = old.d; drawRows(); toast(r.message, 'err'); }
+  },
+  async cek(t) {
+    const urls = S.add.urls.split('\n').map(x => x.trim()).filter(Boolean); if (!urls.length) return toast('Tempel minimal satu tautan', 'warn');
+    t.disabled = true; t.textContent = 'Memeriksa…'; const r = await api('cek', { urls });
+    if (r.success) { S.add.items = r.items.map(i => Object.assign(i, { judul: i.judul || (i.platform ? 'Video ' + i.platform : '') })); drawAdd(); } else { toast(r.message, 'err'); t.disabled = false; t.textContent = 'Periksa Tautan'; }
+  },
+  prev(t, n) { const i = S.add.items[n]; t.className = 'pv'; t.removeAttribute('data-act'); t.innerHTML = `<iframe src="${esc(i.embed)}" allowfullscreen></iframe>`; },
+  sw(t) { S.add.on = !S.add.on; t.classList.toggle('on', S.add.on); },
+  async save(t) {
+    const ok = S.add.items.filter(i => i.ok); if (!ok.length) return toast('Tidak ada tautan yang dapat diputar', 'warn');
+    t.disabled = true; t.textContent = 'Menyimpan…';
+    const r = await api('addVideos', { items: ok.map(i => ({ url: i.url, judul: i.judul, deskripsi: S.add.desk, thumb: i.thumb, tampil: S.add.on })) });
+    if (r.success) { setVids(r); S.add = { urls: '', items: [], desk: '', on: true }; toast(r.n + ' video ditambahkan', 'ok'); location.hash = '#/admin/video'; } else { toast(r.message, 'err'); t.disabled = false; t.textContent = 'Simpan'; }
+  }
+};
+document.addEventListener('click', e => { const t = e.target.closest('[data-act]'); if (!t) return; const a = ACT[t.dataset.act]; if (!a) return; if (t.tagName === 'A') e.preventDefault(); a(t, t.dataset.id); });
+document.addEventListener('input', e => {
+  const t = e.target;
+  if (t.id === 'au') S.add.urls = t.value; else if (t.id === 'ad') S.add.desk = t.value; else if (t.dataset.j !== undefined) S.add.items[t.dataset.j].judul = t.value;
+  else if (t.id === 'vq') { S.q.q = t.value; S.q.pg = 1; drawRows(); }
+});
+document.addEventListener('change', e => { if (e.target.id === 'vp') { S.q.p = e.target.value; S.q.pg = 1; drawRows(); } else if (e.target.id === 'vs') { S.q.s = e.target.value; S.q.pg = 1; drawRows(); } });
+
+// ===== Mulai =====
+if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+if (!GAS || /GANTI/.test(GAS)) app.innerHTML = '<div class="empty">Isi <code>GAS_URL</code> di <code>js/config.js</code> terlebih dahulu.</div>'; else route();
