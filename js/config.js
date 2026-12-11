@@ -7,7 +7,7 @@ window.APP_CONFIG = {
   // Boleh lebih dari satu: sistem memakai yang merespons paling cepat dan otomatis berpindah bila ada yang mati.
   // Kosongkan jika tidak memakai fitur ini. Cara membuatnya: lihat README bagian "Relay (VPN otomatis)".
   PROXY_NODES: [
-		'https://allorigins.win'
+		'https://api.allorigins.win/raw'
     // 'https://relay-1.nama-akun.workers.dev',
     // 'https://relay-2.nama-akun.workers.dev'
   ]
