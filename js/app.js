@@ -74,6 +74,25 @@ function capFrame(src) { // ambil 1 frame dari file video langsung (hanya berhas
     v.src = src;
   });
 }
+function nodes() { return ((window.APP_CONFIG || {}).PROXY_NODES || []).map(x => String(x).trim().replace(/\/+$/, '')).filter(x => /^https:\/\/[^\s]+$/.test(x)); }
+const probe = async n => { const t0 = performance.now(), r = await fetch(n + '/ping', { cache: 'no-store', signal: AbortSignal.timeout(5000) }); if (!r.ok) throw 0; return { n, ms: performance.now() - t0 }; };
+async function pickNode(next) { // jalur (relay) yang paling cepat merespons; hasil disimpan 10 menit
+  const ns = nodes(); if (!ns.length) return '';
+  if (next) { // "Ganti jalur": uji semua, pindah ke yang tercepat berikutnya
+    const all = (await Promise.allSettled(ns.map(probe))).filter(x => x.status === 'fulfilled').map(x => x.value).sort((a, b) => a.ms - b.ms).map(x => x.n);
+    if (!all.length) return ''; S.node = all[(all.indexOf(S.node) + 1) % all.length]; LS.set('node', { n: S.node, t: Date.now() }); return S.node;
+  }
+  const c = LS.get('node'); if (c && Date.now() - c.t < 6e5 && ns.includes(c.n)) return S.node = c.n;
+  try { const w = await Promise.any(ns.map(probe)); LS.set('node', { n: w.n, t: Date.now() }); return S.node = w.n; } catch (e) { return ''; }
+}
+async function relayUrl(src) { const n = await pickNode(); return n ? n + '/v?u=' + encodeURIComponent(src) : ''; }
+async function setFrame(box, src, px, id) { // px = video perlu VPN: muat lewat relay tercepat
+  if (!box) return; box.dataset.src = src; box.dataset.fid = id || '';
+  if (!px) { box.innerHTML = frame(src, id); return; }
+  box.innerHTML = '<div class="gate" style="position:absolute;inset:0"><div class="gc card"><div class="spin"></div><b>Mencari jalur tercepat…</b></div></div>';
+  const u = await relayUrl(src); if (!box.isConnected) return;
+  box.innerHTML = u ? frame(u, id) + (nodes().length > 1 ? '<button class="btn rl" data-act="relay">Ganti jalur</button>' : '') : '<div class="empty" style="position:absolute;inset:0;display:grid;place-items:center">Video ini memerlukan relay (VPN) yang belum aktif. Hubungi admin.</div>';
+}
 const TRUST = /^https:\/\/(www\.youtube\.com|drive\.google\.com|www\.facebook\.com|player\.vimeo\.com|www\.tiktok\.com)\//;
 const frame = (src, id) => `<iframe${id ? ` id="${id}"` : ''} src="${esc(src)}" allow="autoplay; fullscreen; picture-in-picture; encrypted-media" allowfullscreen referrerpolicy="strict-origin-when-cross-origin"${TRUST.test(src) ? '' : ' sandbox="allow-scripts allow-same-origin allow-presentation"'}></iframe>`;
 function landing() {
@@ -91,7 +110,7 @@ function drawHero() {
   const cur = S.vids.find(v => v.id === cid()), ok = S.perm === 'ok' && cur && S.players[cur.id];
   const key = [S.perm, cur && cur.id, ok ? 1 : 0, S.vids.length, S.loaded, S.err].join('|'); if (el.dataset.k === key) return; el.dataset.k = key;
   if (!cur) { el.innerHTML = S.loaded ? `<div class="empty card">${ic('vid', 32)}<p>Belum ada video untuk ditampilkan</p></div>` : '<div class="player sk"></div>'; return; }
-  if (ok) el.innerHTML = `<div class="hero"><div class="player">${frame(S.players[cur.id], 'pf')}</div><div class="info"><span class="pill ac"><i class="dot"></i>Sedang diputar</span><h1>${esc(cur.judul)}</h1><p>${esc(cur.deskripsi)}</p><button class="btn p" data-act="tonton">${ic('play', 16)} Tonton</button></div></div>`;
+  if (ok) { el.innerHTML = `<div class="hero"><div class="player" id="pbox"></div><div class="info"><span class="pill ac"><i class="dot"></i>Sedang diputar</span><h1>${esc(cur.judul)}</h1><p>${esc(cur.deskripsi)}</p><button class="btn p" data-act="tonton">${ic('play', 16)} Tonton</button></div></div>`; setFrame($('#pbox'), S.players[cur.id], !!(S.px || {})[cur.id], 'pf'); }
   else el.innerHTML = `<div class="player gate">${cur.thumb ? `<img class="bg" src="${esc(cur.thumb)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}<div class="gc card">${S.perm === 'verif' ? '<div class="spin"></div><h3>Memverifikasi lokasi…</h3>' : `<div class="gi">${ic('pin')}</div><h3>Izin Lokasi Diperlukan</h3><p>Akses lokasi Anda diperlukan untuk memutar video. Silakan aktifkan izin lokasi pada browser Anda untuk melanjutkan.</p>${S.err ? `<p class="err">${esc(S.err)}</p>` : ''}<button class="btn p w" data-act="loc">Izinkan Lokasi</button><button class="lnk" data-act="loc">Coba lagi</button>`}</div></div>`;
 }
 function drawGrid() {
@@ -112,7 +131,7 @@ function askLoc() {
 async function visit(id) {
   await S.pub; id = id || cid() || ''; const d = det();
   const r = await api('logVisit', { lat: S.pos.lat, lng: S.pos.lng, acc: S.pos.acc, dev: d.dev, os: d.os, br: d.br, vid: id });
-  if (r.success) { S.players = r.players || {}; S.perm = 'ok'; S.err = ''; } else { S.perm = 'denied'; S.err = r.message || 'Gagal memverifikasi lokasi'; }
+  if (r.success) { S.players = r.players || {}; S.px = r.px || {}; S.perm = 'ok'; S.err = ''; } else { S.perm = 'denied'; S.err = r.message || 'Gagal memverifikasi lokasi'; }
   drawLand();
 }
 function privInfo() { modal(`<div class="mh"><h3>Data yang kami catat</h3><button class="ib" data-act="close">${ic('x')}</button></div><div class="mb2"><p>Saat Anda menonton video, kami mencatat: <b>koordinat lokasi beserta perkiraan alamatnya</b> (negara, provinsi, kota, kecamatan, kelurahan, dan jalan), <b>jenis perangkat</b>, <b>sistem operasi</b>, <b>browser</b>, waktu, dan <b>video yang diputar</b>.</p><p style="margin-top:10px;color:var(--t2)">Data hanya dilihat oleh admin untuk statistik kunjungan dan dihapus otomatis setelah 30 hari (hanya jumlah kunjungan harian yang disimpan). Anda dapat menolak izin lokasi, tetapi video tidak dapat diputar tanpa izin tersebut.</p></div><div class="mf"><button class="btn p" data-act="close">Mengerti</button></div>`, 480); }
@@ -169,7 +188,7 @@ function drawRows() {
   const A = S.adm, el = $('#vr'); if (!el) return;
   if (!A) { el.innerHTML = '<tr><td colspan="6"><div class="sk" style="height:120px"></div></td></tr>'; return; }
   const q = S.q, l = A.videos.filter(v => (!q.q || v.judul.toLowerCase().includes(q.q.toLowerCase())) && (!q.p || v.platform === q.p) && (!q.s || v.status === q.s)), per = 8, pages = Math.max(1, Math.ceil(l.length / per)); q.pg = Math.min(q.pg, pages);
-  el.innerHTML = l.length ? l.slice((q.pg - 1) * per, q.pg * per).map(v => `<tr><td>${thumb(v)}</td><td style="min-width:200px;font-weight:500">${esc(v.judul)}</td><td><span class="pill">${esc(v.platform)}</span></td><td>${fmt(v.tgl)}</td><td><span class="pill ${v.status === 'Aktif' ? 'ok' : ''}">${esc(v.status)}</span></td><td><div class="ac2"><button class="ib" data-act="edit" data-id="${esc(v.id)}" aria-label="Ubah">${ic('edit')}</button><button class="ib" data-act="tgl" data-id="${esc(v.id)}" aria-label="Aktifkan/nonaktifkan">${ic(v.status === 'Aktif' ? 'eye' : 'eyeoff')}</button><button class="ib dn" data-act="del" data-id="${esc(v.id)}" aria-label="Hapus">${ic('trash')}</button></div></td></tr>`).join('') : `<tr><td colspan="6" class="empty">${A.videos.length ? 'Tidak ada video yang cocok' : 'Belum ada video. Tempel tautan video pertama Anda.'}</td></tr>`;
+  el.innerHTML = l.length ? l.slice((q.pg - 1) * per, q.pg * per).map(v => `<tr><td>${thumb(v)}</td><td style="min-width:200px;font-weight:500">${esc(v.judul)}</td><td><span class="pill">${esc(v.platform)}</span>${v.px ? ' <span class="pill ac" title="Diputar lewat relay (VPN otomatis)">VPN</span>' : ''}</td><td>${fmt(v.tgl)}</td><td><span class="pill ${v.status === 'Aktif' ? 'ok' : ''}">${esc(v.status)}</span></td><td><div class="ac2"><button class="ib" data-act="edit" data-id="${esc(v.id)}" aria-label="Ubah">${ic('edit')}</button><button class="ib" data-act="tgl" data-id="${esc(v.id)}" aria-label="Aktifkan/nonaktifkan">${ic(v.status === 'Aktif' ? 'eye' : 'eyeoff')}</button><button class="ib dn" data-act="del" data-id="${esc(v.id)}" aria-label="Hapus">${ic('trash')}</button></div></td></tr>`).join('') : `<tr><td colspan="6" class="empty">${A.videos.length ? 'Tidak ada video yang cocok' : 'Belum ada video. Tempel tautan video pertama Anda.'}</td></tr>`;
   $('#vg').innerHTML = `<span class="cap">Menampilkan ${l.length} dari ${A.videos.length} video</span><div><button class="btn" data-act="qpg" data-id="${q.pg - 1}"${q.pg <= 1 ? ' disabled' : ''}>‹</button><span class="cap">${q.pg}/${pages}</span><button class="btn" data-act="qpg" data-id="${q.pg + 1}"${q.pg >= pages ? ' disabled' : ''}>›</button></div>`;
 }
 function setVids(r) { if (r.success) { S.adm = Object.assign(S.adm || {}, { videos: r.videos }); LS.set('adm', S.adm); } }
@@ -179,7 +198,7 @@ function tambah() { S.view = 'add'; drawAdd(); if (!S.adm) loadAdm(); }
 function drawAdd() {
   const a = S.add;
   shell('v', 'Tambah Video', `<p class="cap" style="margin-bottom:14px"><a href="#/admin/video">← Kembali</a> &nbsp;/&nbsp; Kelola Video &gt; Tambah Video</p><div class="card" style="margin-bottom:16px"><h3>Tautan Video</h3><label>Tempel tautan video (satu per baris)<textarea id="au" rows="4" placeholder="https://situs-anda.com/embed/abc123">${esc(a.urls)}</textarea></label><p class="cap" style="margin:-6px 0 12px">Mendukung YouTube, Google Drive, Facebook, serta tautan embed (iframe) atau file video (MP4/WebM) dari situs mana pun yang diawali https://</p><button class="btn" id="bc" data-act="cek">${ic('link', 16)} Periksa Tautan</button></div>
-${a.items.length ? `<div class="card" style="margin-bottom:16px"><h3>Pratinjau <span class="pill">${a.items.length} Tautan Terdeteksi</span></h3><div class="pl">${a.items.map((i, n) => `<div class="pc${i.ok ? '' : i.soft ? ' soft' : ' bad'}"><div class="ph"><span class="pill">${esc(i.platform || '?')}</span><span class="st ${i.ok ? 'ok' : i.soft ? 'wa' : 'no'}">${ic(i.ok ? 'check' : i.soft ? 'alert' : 'x', 14)} ${i.ok ? 'Dapat diputar' : i.soft ? 'Belum terverifikasi' : 'Gagal diputar'}</span></div>${i.ok || i.soft ? `${i.soft ? `<div class="cap" style="color:var(--wa);margin-bottom:8px">${esc(i.msg)}</div>` : ''}<div class="pv" data-act="prev" data-id="${n}">${thumb({ judul: i.judul || 'Pratinjau', thumb: i.thumb })}<span class="pb">${ic('play', 24)}</span></div><label style="margin:0">Judul <span class="pill ac">Otomatis</span><input data-j="${n}" value="${esc(i.judul)}" maxlength="120"></label><label style="margin:10px 0 0">URL gambar thumbnail <span class="pill ${i.thumb ? 'ac' : ''}">${i.thumb ? 'Otomatis' : 'Opsional'}</span><input data-th="${n}" placeholder="https://.../gambar.jpg" value="${esc(/^https:/.test(i.thumb || '') ? i.thumb : '')}"></label>${i.media && !i.thumb ? '<div class="cap" style="margin-top:6px">Mengambil frame dari video…</div>' : ''}` : `<div class="pv err">${ic('alert', 24)}<p class="err">${esc(i.msg)}</p></div>`}<div class="cap u" style="margin-top:8px">${esc(i.url)}</div></div>`).join('')}</div></div>
+${a.items.length ? `<div class="card" style="margin-bottom:16px"><h3>Pratinjau <span class="pill">${a.items.length} Tautan Terdeteksi</span></h3><div class="pl">${a.items.map((i, n) => `<div class="pc${i.ok ? '' : i.soft ? ' soft' : ' bad'}"><div class="ph"><span class="pill">${esc(i.platform || '?')}</span><span class="st ${i.ok ? 'ok' : i.soft ? 'wa' : 'no'}">${ic(i.ok ? 'check' : i.soft ? 'alert' : 'x', 14)} ${i.ok ? 'Dapat diputar' : i.soft ? 'Belum terverifikasi' : 'Gagal diputar'}</span></div>${i.ok || i.soft ? `${i.soft ? `<div class="cap" style="color:var(--wa);margin-bottom:8px">${esc(i.msg)}</div>` : ''}<div class="pv" data-act="prev" data-id="${n}">${thumb({ judul: i.judul || 'Pratinjau', thumb: i.thumb })}<span class="pb">${ic('play', 24)}</span></div><label style="margin:0">Judul <span class="pill ac">Otomatis</span><input data-j="${n}" value="${esc(i.judul)}" maxlength="120"></label><label style="margin:10px 0 0">URL gambar thumbnail <span class="pill ${i.thumb ? 'ac' : ''}">${i.thumb ? 'Otomatis' : 'Opsional'}</span><input data-th="${n}" placeholder="https://.../gambar.jpg" value="${esc(/^https:/.test(i.thumb || '') ? i.thumb : '')}"></label>${i.media && !i.thumb ? '<div class="cap" style="margin-top:6px">Mengambil frame dari video…</div>' : ''}<label class="ck"><input type="checkbox" data-px="${n}"${i.px ? ' checked' : ''}> Butuh VPN (relay otomatis)</label>` : `<div class="pv err">${ic('alert', 24)}<p class="err">${esc(i.msg)}</p></div>`}<div class="cap u" style="margin-top:8px">${esc(i.url)}</div></div>`).join('')}</div></div>
 <div class="card"><h3>Detail Video</h3><label>Deskripsi (berlaku untuk semua tautan)<textarea id="ad" rows="3" maxlength="500" placeholder="Tambahkan deskripsi singkat mengenai video ini...">${esc(a.desk)}</textarea></label><div class="tgl"><div><b>Tampilkan di Landing Page</b><div class="cap">Video akan langsung terlihat oleh pengunjung publik.</div></div><button class="sw${a.on ? ' on' : ''}" data-act="sw" aria-label="Tampilkan di landing page"></button></div></div><div class="sa"><a class="btn" href="#/admin/video">Batal</a><button class="btn p" id="bs" data-act="save">Simpan</button></div>` : ''}`);
 }
 
@@ -211,6 +230,7 @@ const ACT = {
       if (r.success) { LS.set('tok', r.token); closeM(); toast('Kata sandi berhasil diubah', 'ok'); } else { b.disabled = false; b.textContent = 'Simpan Kata Sandi'; err(r.message || 'Gagal mengubah kata sandi'); }
     };
   },
+  async relay(t) { const box = t.closest('.player, .pv'); if (!box) return; t.disabled = true; await pickNode(true); setFrame(box, box.dataset.src, true, box.dataset.fid || undefined); },
   close: closeM, priv: privInfo, more() { S.more += 8; drawGrid(); }, loc: askLoc,
   tonton() { const f = $('#pf'); if (f) { if (TRUST.test(f.src)) f.src = f.src + (f.src.includes('?') ? '&' : '?') + 'autoplay=1'; f.scrollIntoView({ behavior: 'smooth', block: 'center' }); } },
   play(t, id) {
@@ -233,7 +253,8 @@ const ACT = {
   },
   edit(t, id) {
     const v = vById(id);
-    modal(`<div class="mh"><h3>Ubah Video</h3><button class="ib" data-act="close" aria-label="Tutup">${ic('x')}</button></div><div class="mb2"><div class="player sm">${frame(v.embed)}</div><label>Judul<input id="ej" value="${esc(v.judul)}" maxlength="120"></label><label>Deskripsi<textarea id="ed" rows="3" maxlength="500">${esc(v.deskripsi)}</textarea></label><label>Tautan Asli<span class="pw"><input readonly value="${esc(v.link)}"><button type="button" class="ib" data-act="copy" data-id="${esc(v.link)}" aria-label="Salin">${ic('copy')}</button></span></label><div class="tr2"><div id="et">${thumb(v)}</div><div style="flex:1"><b>Thumbnail</b><div class="cap">Diambil otomatis dari tautan</div></div><button class="btn" data-act="regen" data-id="${esc(id)}">${ic('refresh', 16)} Ganti Thumbnail Otomatis</button></div><label style="margin-top:12px">URL gambar thumbnail (opsional)<input id="eth" placeholder="https://.../gambar.jpg" value="${esc(/^https:/.test(v.thumb || '') ? v.thumb : '')}"></label></div><div class="mf"><button class="btn" data-act="close">Batal</button><button class="btn p" data-act="saveEdit" data-id="${esc(id)}">Simpan Perubahan</button></div>`, 720);
+    modal(`<div class="mh"><h3>Ubah Video</h3><button class="ib" data-act="close" aria-label="Tutup">${ic('x')}</button></div><div class="mb2"><div class="player sm" id="mpb"></div><label>Judul<input id="ej" value="${esc(v.judul)}" maxlength="120"></label><label>Deskripsi<textarea id="ed" rows="3" maxlength="500">${esc(v.deskripsi)}</textarea></label><label>Tautan Asli<span class="pw"><input readonly value="${esc(v.link)}"><button type="button" class="ib" data-act="copy" data-id="${esc(v.link)}" aria-label="Salin">${ic('copy')}</button></span></label><div class="tr2"><div id="et">${thumb(v)}</div><div style="flex:1"><b>Thumbnail</b><div class="cap">Diambil otomatis dari tautan</div></div><button class="btn" data-act="regen" data-id="${esc(id)}">${ic('refresh', 16)} Ganti Thumbnail Otomatis</button></div><label class="ck"><input type="checkbox" id="epx"${v.px ? ' checked' : ''}> Butuh VPN (relay otomatis)</label><label style="margin-top:12px">URL gambar thumbnail (opsional)<input id="eth" placeholder="https://.../gambar.jpg" value="${esc(/^https:/.test(v.thumb || '') ? v.thumb : '')}"></label></div><div class="mf"><button class="btn" data-act="close">Batal</button><button class="btn p" data-act="saveEdit" data-id="${esc(id)}">Simpan Perubahan</button></div>`, 720);
+    setFrame($('#mpb'), v.embed, v.px);
   },
   copy(t, v) { navigator.clipboard.writeText(v).then(() => toast('Tautan disalin', 'ok'), () => toast('Gagal menyalin', 'err')); },
   async regen(t, id) {
@@ -246,20 +267,20 @@ const ACT = {
   async saveEdit(t, id) {
     const v = vById(id), j = $('#ej').value.trim(), d = $('#ed').value.trim(); if (!j) return toast('Judul wajib diisi', 'warn');
     const th = ($('#eth') || {}).value ? $('#eth').value.trim() : '', nt = /^https:\/\//.test(th) && th !== v.thumb ? th : undefined;
-    const old = { j: v.judul, d: v.deskripsi, t: v.thumb }; v.judul = j; v.deskripsi = d; if (nt) v.thumb = nt; closeM(); drawRows();
-    const r = await api('updateVideo', { id, judul: j, deskripsi: d, thumb: nt }); if (r.success) { setVids(r); toast('Perubahan disimpan', 'ok'); } else { v.judul = old.j; v.deskripsi = old.d; v.thumb = old.t; drawRows(); toast(r.message, 'err'); }
+    const px = $('#epx').checked, old = { j: v.judul, d: v.deskripsi, t: v.thumb, p: v.px }; v.judul = j; v.deskripsi = d; v.px = px; if (nt) v.thumb = nt; closeM(); drawRows();
+    const r = await api('updateVideo', { id, judul: j, deskripsi: d, thumb: nt, px }); if (r.success) { setVids(r); toast('Perubahan disimpan', 'ok'); } else { v.judul = old.j; v.deskripsi = old.d; v.thumb = old.t; v.px = old.p; drawRows(); toast(r.message, 'err'); }
   },
   async cek(t) {
     const urls = S.add.urls.split('\n').map(x => x.trim()).filter(Boolean); if (!urls.length) return toast('Tempel minimal satu tautan', 'warn');
     t.disabled = true; t.textContent = 'Memeriksa…'; const r = await api('cek', { urls, origin: location.origin });
     if (r.success) { S.add.items = r.items.map(i => Object.assign(i, { judul: i.judul || (i.platform ? 'Video ' + i.platform : '') })); drawAdd(); autoThumbs(); } else { toast(r.message, 'err'); t.disabled = false; t.textContent = 'Periksa Tautan'; }
   },
-  prev(t, n) { const i = S.add.items[n]; t.className = 'pv'; t.removeAttribute('data-act'); t.innerHTML = frame(i.embed); },
+  prev(t, n) { const i = S.add.items[n]; t.className = 'pv'; t.removeAttribute('data-act'); setFrame(t, i.embed, !!i.px); },
   sw(t) { S.add.on = !S.add.on; t.classList.toggle('on', S.add.on); },
   async save(t) {
     const ok = S.add.items.filter(i => i.ok || i.soft); if (!ok.length) return toast('Tidak ada tautan yang dapat diputar', 'warn');
     t.disabled = true; t.textContent = 'Menyimpan…';
-    const r = await api('addVideos', { items: ok.map(i => ({ url: i.url, judul: i.judul, deskripsi: S.add.desk, thumb: i.thumb, src: i.src, tampil: S.add.on })) });
+    const r = await api('addVideos', { items: ok.map(i => ({ url: i.url, judul: i.judul, deskripsi: S.add.desk, thumb: i.thumb, src: i.src, px: !!i.px, tampil: S.add.on })) });
     if (r.success) { setVids(r); S.add = { urls: '', items: [], desk: '', on: true }; toast(r.n + ' video ditambahkan', 'ok'); location.hash = '#/admin/video'; } else { toast(r.message, 'err'); t.disabled = false; t.textContent = 'Simpan'; }
   }
 };
@@ -270,7 +291,7 @@ document.addEventListener('input', e => {
   else if (t.dataset.th !== undefined) S.add.items[t.dataset.th].thumb = t.value.trim();
   else if (t.id === 'vq') { S.q.q = t.value; S.q.pg = 1; drawRows(); }
 });
-document.addEventListener('change', e => { if (e.target.id === 'vp') { S.q.p = e.target.value; S.q.pg = 1; drawRows(); } else if (e.target.id === 'vs') { S.q.s = e.target.value; S.q.pg = 1; drawRows(); } });
+document.addEventListener('change', e => { if (e.target.dataset.px !== undefined) S.add.items[e.target.dataset.px].px = e.target.checked; else if (e.target.id === 'vp') { S.q.p = e.target.value; S.q.pg = 1; drawRows(); } else if (e.target.id === 'vs') { S.q.s = e.target.value; S.q.pg = 1; drawRows(); } });
 
 // ===== Mulai =====
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
